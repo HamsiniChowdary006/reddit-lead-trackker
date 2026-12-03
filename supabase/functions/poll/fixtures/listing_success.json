@@ -1,0 +1,72 @@
+{
+  "data": {
+    "children": [
+      {
+        "kind": "t3",
+        "data": {
+          "id": "post-good-1",
+          "title": "Need help automating customer follow-ups",
+          "selftext": "Our small team is missing enquiries after business hours.",
+          "author": "fixture_author",
+          "permalink": "/r/smallbusiness/comments/post-good-1/follow_ups/",
+          "created_utc": 1700000000
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "post-spam-1",
+          "title": "We offer automation services",
+          "selftext": "DM me if you want to hire us.",
+          "author": "fixture_promoter",
+          "permalink": "/r/smallbusiness/comments/post-spam-1/promo/",
+          "created_utc": 1700000001
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "post-irrelevant-1",
+          "title": "What did everyone cook for dinner?",
+          "selftext": "Looking for a recipe suggestion.",
+          "author": "fixture_user",
+          "permalink": "/r/smallbusiness/comments/post-irrelevant-1/dinner/",
+          "created_utc": 1700000002
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "post-seen-1",
+          "title": "Need help with after-hours call coverage",
+          "selftext": "We miss calls after the office closes.",
+          "author": "fixture_user",
+          "permalink": "/r/smallbusiness/comments/post-seen-1/calls/",
+          "created_utc": 1700000003
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "post-good-2",
+          "title": "Looking for a workflow to manage leads",
+          "selftext": "Manual follow-up takes too much time.",
+          "author": "fixture_user",
+          "permalink": "/r/smallbusiness/comments/post-good-2/workflow/",
+          "created_utc": 1700000004
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "post-good-2",
+          "title": "Duplicate copy of a lead",
+          "selftext": "Follow-up workflow",
+          "author": "fixture_user",
+          "permalink": "/r/smallbusiness/comments/post-good-2/duplicate/",
+          "created_utc": 1700000005
+        }
+      }
+    ]
+  }
+}
