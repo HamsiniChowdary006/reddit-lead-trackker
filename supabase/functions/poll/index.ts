@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
+import { createClaudeClient } from "./claude.js";
 import { createPollHandler } from "./handler.js";
 import { createRedditClient } from "./reddit.js";
 
@@ -18,6 +19,9 @@ const reddit = createRedditClient({
   clientId: requiredEnv("REDDIT_CLIENT_ID"),
   clientSecret: requiredEnv("REDDIT_CLIENT_SECRET"),
 });
+const claude = createClaudeClient({
+  apiKey: requiredEnv("ANTHROPIC_API_KEY"),
+});
 
 const db = {
   async getActiveSubreddits() {
@@ -28,6 +32,15 @@ const db = {
       .order("added_at", { ascending: true });
     if (error) throw error;
     return data ?? [];
+  },
+
+  async getScoringSettings() {
+    const { data, error } = await supabase
+      .from("settings")
+      .select("key, value")
+      .in("key", ["intent_threshold", "max_llm_calls_per_run"]);
+    if (error) throw error;
+    return Object.fromEntries((data ?? []).map(({ key, value }) => [key, value]));
   },
 
   async getSeenPostIds(postIds: string[]) {
@@ -75,6 +88,7 @@ const db = {
 Deno.serve(
   createPollHandler({
     reddit,
+    claude,
     db,
     cronSecret: requiredEnv("CRON_SECRET"),
   }),

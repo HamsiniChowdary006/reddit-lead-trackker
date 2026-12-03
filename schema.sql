@@ -61,20 +61,42 @@ create table if not exists public.poll_runs (
   subs_checked integer not null default 0,
   posts_seen integer not null default 0,
   leads_added integer not null default 0,
+  llm_calls integer not null default 0,
+  scoring_skipped integer not null default 0,
   errors jsonb not null default '[]'::jsonb
 );
+
+alter table public.poll_runs
+  add column if not exists llm_calls integer not null default 0;
+alter table public.poll_runs
+  add column if not exists scoring_skipped integer not null default 0;
+
+create table if not exists public.settings (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.settings (key, value)
+values
+  ('intent_threshold', '5'::jsonb),
+  ('max_llm_calls_per_run', '40'::jsonb)
+on conflict (key) do nothing;
 
 alter table public.allowed_users enable row level security;
 alter table public.subreddits enable row level security;
 alter table public.leads enable row level security;
 alter table public.poll_runs enable row level security;
+alter table public.settings enable row level security;
 
 -- Only database administrators/service-role workflows may manage the allowlist.
-revoke all on table public.allowed_users, public.subreddits, public.leads, public.poll_runs
+revoke all on table public.allowed_users, public.subreddits, public.leads,
+  public.poll_runs, public.settings
   from anon, authenticated;
 grant select, insert, delete on table public.subreddits to authenticated;
 grant select, update on table public.leads to authenticated;
-grant all on table public.subreddits, public.leads, public.poll_runs to service_role;
+grant all on table public.subreddits, public.leads, public.poll_runs, public.settings
+  to service_role;
 
 drop policy if exists "team read subs" on public.subreddits;
 drop policy if exists "team add subs" on public.subreddits;

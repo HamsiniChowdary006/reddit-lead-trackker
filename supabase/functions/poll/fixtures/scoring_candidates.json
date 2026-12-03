@@ -1,0 +1,61 @@
+{
+  "data": {
+    "children": [
+      {
+        "kind": "t3",
+        "data": {
+          "id": "candidate-buyer",
+          "title": "Need help with an automation workflow",
+          "selftext": "Our team is struggling to route customer enquiries.",
+          "author": "fixture_buyer",
+          "permalink": "/r/smallbusiness/comments/candidate-buyer/workflow/",
+          "created_utc": 1700000010
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "candidate-job-seeker",
+          "title": "Looking for opportunities as an automation developer",
+          "selftext": "I am searching for my next role.",
+          "author": "fixture_job_seeker",
+          "permalink": "/r/smallbusiness/comments/candidate-job-seeker/job/",
+          "created_utc": 1700000011
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "candidate-ad",
+          "title": "Promoted: automate your workflow with our consultancy",
+          "selftext": "Contact our vendor team for package pricing.",
+          "author": "fixture_ad",
+          "permalink": "/r/smallbusiness/comments/candidate-ad/promotion/",
+          "created_utc": 1700000012
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "candidate-prefilter-spam",
+          "title": "We offer automation services, DM me",
+          "selftext": "For hire now.",
+          "author": "fixture_spam",
+          "permalink": "/r/smallbusiness/comments/candidate-prefilter-spam/spam/",
+          "created_utc": 1700000013
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "candidate-low-intent",
+          "title": "Curious about automation for a small team",
+          "selftext": "Maybe I will look into it later.",
+          "author": "fixture_low_intent",
+          "permalink": "/r/smallbusiness/comments/candidate-low-intent/curious/",
+          "created_utc": 1700000014
+        }
+      }
+    ]
+  }
+}

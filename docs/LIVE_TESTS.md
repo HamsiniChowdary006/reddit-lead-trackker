@@ -17,3 +17,12 @@
 - [ ] Confirm only keyword-matched, non-spam posts are inserted and a second run does not insert duplicate `post_id` rows.
 - [ ] Confirm a private/forbidden or rate-limited subreddit is recorded in `poll_runs.errors` while other subreddits continue.
 - [ ] Confirm an empty subreddit response completes successfully and `poll_runs` records counts, status, timestamps, and errors.
+
+## M4: Claude scoring
+
+- [ ] Set `ANTHROPIC_API_KEY` as a Supabase Edge Function secret and confirm it is not present in the frontend bundle or logs.
+- [ ] Confirm `settings.intent_threshold` defaults to `5` and `settings.max_llm_calls_per_run` defaults to `40`; test a valid override for each.
+- [ ] Run ingestion with eligible buyer posts and confirm saved rows contain validated `buyer`, `service`, `region`, `intent_score`, and `reason` values.
+- [ ] Confirm job seekers, vendor advertisements, non-buyers, and buyer scores below the configured threshold are not saved.
+- [ ] Confirm `poll_runs.llm_calls` never exceeds the configured cap and `scoring_skipped` reports eligible posts left unscored.
+- [ ] Cause a malformed Claude response and an API error; confirm each is logged and skipped while later posts and subreddits continue.

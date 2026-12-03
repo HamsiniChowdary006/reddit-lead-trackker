@@ -1,0 +1,9 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Classification result:\n```json\n{\"buyer\":\"true\",\"service\":\"Scheduling Followup\",\"region\":\"United States\",\"intent\":\"7\",\"reason\":\"The business needs a reliable follow-up workflow.\"}\n```"
+    }
+  ],
+  "stop_reason": "end_turn"
+}

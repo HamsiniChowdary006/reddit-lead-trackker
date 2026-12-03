@@ -1,0 +1,9 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"buyer\":false,\"service\":\"none\",\"region\":\"unknown\",\"intent\":0,\"reason\":\"The post promotes a vendor rather than describing a buyer need.\"}"
+    }
+  ],
+  "stop_reason": "end_turn"
+}

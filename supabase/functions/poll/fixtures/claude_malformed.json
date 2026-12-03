@@ -1,0 +1,9 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "```json\n{\"buyer\": true, \"service\":\n```"
+    }
+  ],
+  "stop_reason": "end_turn"
+}

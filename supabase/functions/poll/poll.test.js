@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import {
+  ClaudeApiError,
+  ClaudeParseError,
+  parseClaudeScore,
+} from "./claude.js";
 import { createPollHandler } from "./handler.js";
 import {
   createRedditClient,
@@ -27,7 +32,7 @@ function request() {
   });
 }
 
-function makeDb({ subreddits = [], seenIds = [] } = {}) {
+function makeDb({ subreddits = [], seenIds = [], settings = {} } = {}) {
   const state = {
     run: null,
     completed: null,
@@ -44,6 +49,10 @@ function makeDb({ subreddits = [], seenIds = [] } = {}) {
     async getActiveSubreddits() {
       state.events.push("get-subreddits");
       return subreddits;
+    },
+    async getScoringSettings() {
+      state.events.push("get-scoring-settings");
+      return settings;
     },
     async getSeenPostIds(ids) {
       state.events.push("dedupe");
@@ -63,7 +72,23 @@ function makeDb({ subreddits = [], seenIds = [] } = {}) {
 }
 
 function silentLogger() {
-  return { error() {} };
+  return { error() {}, warn() {} };
+}
+
+function makeClaude(
+  score = {
+    buyer: true,
+    service: "scheduling_followup",
+    region: "US",
+    intent: 7,
+    reason: "The business needs follow-up automation.",
+  },
+) {
+  return {
+    async scorePost() {
+      return score;
+    },
+  };
 }
 
 test("requests an app-only token and fetches at most 50 newest posts", async () => {
@@ -131,6 +156,7 @@ test("prefilters spam, deduplicates IDs, and inserts only unseen candidates", as
     subreddits: [{ name: "smallbusiness" }],
     seenIds: ["post-seen-1"],
   });
+  const scoreCalls = [];
   const reddit = {
     async getAppOnlyToken() {
       return "fixture-app-token";
@@ -139,8 +165,15 @@ test("prefilters spam, deduplicates IDs, and inserts only unseen candidates", as
       return listingFixture.data.children.map(({ data }) => data);
     },
   };
+  const claude = {
+    async scorePost(post) {
+      scoreCalls.push(post);
+      return makeClaude().scorePost();
+    },
+  };
   const handler = createPollHandler({
     reddit,
+    claude,
     db,
     cronSecret: "fixture-cron-secret",
     logger: silentLogger(),
@@ -155,6 +188,8 @@ test("prefilters spam, deduplicates IDs, and inserts only unseen candidates", as
   assert.equal(result.subs_checked, 1);
   assert.equal(result.posts_seen, 6);
   assert.equal(result.leads_added, 2);
+  assert.equal(result.llm_calls, 2);
+  assert.equal(result.scoring_skipped, 0);
   assert.deepEqual(db.state.seenQuery, [
     "post-good-1",
     "post-seen-1",
@@ -165,9 +200,231 @@ test("prefilters spam, deduplicates IDs, and inserts only unseen candidates", as
     ["post-good-1", "post-good-2"],
   );
   assert.equal(db.state.inserted[0].status, "new");
-  assert.equal(db.state.inserted[0].service, undefined);
+  assert.equal(db.state.inserted[0].service, "scheduling_followup");
+  assert.equal(db.state.inserted[0].intent_score, 7);
+  assert.deepEqual(
+    scoreCalls.map(({ title }) => title),
+    [
+      "Need help automating customer follow-ups",
+      "Looking for a workflow to manage leads",
+    ],
+  );
   assert.ok(db.state.events.indexOf("dedupe") < db.state.events.indexOf("insert"));
   assert.equal(db.state.completed.status, "completed");
+});
+
+test("scores only eligible posts, rejects obvious non-buyers, and applies the saved threshold", async () => {
+  const listingFixture = await fixture("scoring_candidates.json");
+  const jobSeekerFixture = await fixture("claude_job_seeker.json");
+  const advertisementFixture = await fixture("claude_advertisement.json");
+  const buyerFixture = await fixture("claude_fenced_score.json");
+  const db = makeDb({
+    subreddits: [{ name: "smallbusiness" }],
+    settings: { intent_threshold: 6, max_llm_calls_per_run: 40 },
+  });
+  const scoredPosts = [];
+  const scoreFixtures = [
+    buyerFixture,
+    jobSeekerFixture,
+    advertisementFixture,
+    {
+      content: [
+        {
+          type: "text",
+          text: '{"buyer":true,"service":"custom_automation","region":"US","intent":4,"reason":"The need is low priority."}',
+        },
+      ],
+    },
+  ];
+  const claude = {
+    async scorePost(post) {
+      scoredPosts.push(post);
+      db.state.events.push(`score:${post.title}`);
+      return parseClaudeScore(scoreFixtures[scoredPosts.length - 1].content[0].text);
+    },
+  };
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return listingFixture.data.children.map(({ data }) => data);
+      },
+    },
+    claude,
+    db,
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.llm_calls, 4);
+  assert.equal(result.leads_added, 1);
+  assert.deepEqual(
+    scoredPosts.map(({ title }) => title),
+    [
+      "Need help with an automation workflow",
+      "Looking for opportunities as an automation developer",
+      "Promoted: automate your workflow with our consultancy",
+      "Curious about automation for a small team",
+    ],
+  );
+  assert.equal(db.state.inserted[0].post_id, "candidate-buyer");
+  assert.equal(db.state.inserted[0].intent_score, 7);
+  assert.equal(db.state.inserted[0].region, "US");
+  assert.equal(db.state.inserted[0].service, "scheduling_followup");
+  assert.ok(
+    db.state.events.indexOf("dedupe") <
+      db.state.events.indexOf("score:Need help with an automation workflow"),
+  );
+});
+
+test("skips malformed and API-failed scores but continues scoring the remaining posts", async () => {
+  const listingFixture = await fixture("scoring_candidates.json");
+  const db = makeDb({
+    subreddits: [{ name: "smallbusiness" }],
+    settings: { intent_threshold: 6 },
+  });
+  let calls = 0;
+  const claude = {
+    async scorePost() {
+      calls += 1;
+      if (calls === 1) throw new ClaudeParseError();
+      if (calls === 2) throw new ClaudeApiError("message", 503);
+      if (calls === 4) {
+        return {
+          buyer: true,
+          service: "custom_automation",
+          region: "US",
+          intent: 4,
+          reason: "The need is low priority.",
+        };
+      }
+      return makeClaude().scorePost();
+    },
+  };
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return listingFixture.data.children.map(({ data }) => data);
+      },
+    },
+    claude,
+    db,
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.status, "completed_with_errors");
+  assert.equal(result.llm_calls, 4);
+  assert.equal(result.errors.length, 2);
+  assert.equal(result.errors[0].stage, "score");
+  assert.equal(result.errors[0].post_id, "candidate-buyer");
+  assert.equal(result.errors[1].status, 503);
+  assert.equal(result.leads_added, 1);
+  assert.equal(db.state.inserted[0].post_id, "candidate-ad");
+});
+
+test("caps scoring calls per run and uses the default intent threshold", async () => {
+  const db = makeDb({
+    subreddits: [{ name: "smallbusiness" }],
+    settings: { max_llm_calls_per_run: 2 },
+  });
+  const scored = [];
+  const defaultThresholdScore = {
+    buyer: true,
+    service: "custom_automation",
+    region: "unknown",
+    intent: 5,
+    reason: "The business has a relevant need.",
+  };
+  const posts = Array.from({ length: 5 }, (_, index) => ({
+    id: `cap-post-${index}`,
+    title: `Need help with automation workflow ${index}`,
+    selftext: "Manual follow-up takes too much time.",
+    author: "fixture_user",
+    permalink: `/r/smallbusiness/comments/cap-post-${index}/workflow/`,
+    created_utc: 1700000100 + index,
+  }));
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return posts;
+      },
+    },
+    claude: {
+      async scorePost(post) {
+        scored.push(post);
+        return defaultThresholdScore;
+      },
+    },
+    db,
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(result.llm_calls, 2);
+  assert.equal(result.scoring_skipped, 3);
+  assert.equal(result.leads_added, 2);
+  assert.equal(scored.length, 2);
+  assert.equal(db.state.completed.llm_calls, 2);
+});
+
+test("uses a default cap of 40 Claude calls per poll run", async () => {
+  const db = makeDb({ subreddits: [{ name: "smallbusiness" }] });
+  const scored = [];
+  const posts = Array.from({ length: 45 }, (_, index) => ({
+    id: `default-cap-post-${index}`,
+    title: `Need help with automation workflow ${index}`,
+    selftext: "Manual follow-up takes too much time.",
+    author: "fixture_user",
+    permalink: `/r/smallbusiness/comments/default-cap-post-${index}/workflow/`,
+    created_utc: 1700000200 + index,
+  }));
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return posts;
+      },
+    },
+    claude: {
+      async scorePost(post) {
+        scored.push(post);
+        return makeClaude().scorePost();
+      },
+    },
+    db,
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(result.llm_calls, 40);
+  assert.equal(result.scoring_skipped, 5);
+  assert.equal(result.leads_added, 40);
+  assert.equal(scored.length, 40);
 });
 
 test("logs a 403 for one private subreddit and continues polling the next", async () => {
@@ -198,6 +455,7 @@ test("logs a 403 for one private subreddit and continues polling the next", asyn
   });
   const handler = createPollHandler({
     reddit,
+    claude: makeClaude(),
     db,
     cronSecret: "fixture-cron-secret",
     logger: silentLogger(),
@@ -243,6 +501,7 @@ test("a rate-limited subreddit is logged while an empty listing completes", asyn
   });
   const handler = createPollHandler({
     reddit,
+    claude: makeClaude(),
     db,
     cronSecret: "fixture-cron-secret",
     logger: silentLogger(),
@@ -263,6 +522,7 @@ test("rejects unauthorized and non-POST requests without creating a run", async 
   const db = makeDb();
   const handler = createPollHandler({
     reddit: {},
+    claude: makeClaude(),
     db,
     cronSecret: "fixture-cron-secret",
     logger: silentLogger(),

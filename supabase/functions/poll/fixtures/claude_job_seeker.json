@@ -1,0 +1,9 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"buyer\":false,\"service\":\"none\",\"region\":\"unknown\",\"intent\":1,\"reason\":\"The author is seeking employment rather than buying a service.\"}"
+    }
+  ],
+  "stop_reason": "end_turn"
+}
