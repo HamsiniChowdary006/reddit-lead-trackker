@@ -1,0 +1,62 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reddit Lead Tracker</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+:root{--bg:#fff;--fg:#111;--card:#f5f5f5;--mut:#666;--ac:#f5c518;--bd:#ddd}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0b0b;--fg:#f2f2f2;--card:#161616;--mut:#999;--bd:#2a2a2a}}
+body{margin:0;font:14px system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1000px;margin:auto;padding:20px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin:10px 0}
+button,select,input{font:inherit;padding:6px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--fg)}
+button.p{background:var(--ac);color:#111;border:0;font-weight:600;cursor:pointer}
+.chip{display:inline-block;background:var(--bg);border:1px solid var(--bd);border-radius:99px;padding:2px 10px;margin:2px;font-size:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mut{color:var(--mut)}a{color:inherit}
+</style></head><body><main>
+<h2>Reddit Lead Tracker</h2><div id="app"></div></main>
+<script>
+const SUPABASE_URL="YOUR_SUPABASE_URL", SUPABASE_ANON_KEY="YOUR_ANON_KEY";
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+const app=document.getElementById('app');
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let leads=[],subs=[],f={service:'',region:'',status:''};
+
+async function init(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){app.innerHTML='<div class="card"><p>Private dashboard. Sign in with an approved Google account.</p><button class="p" id="in">Sign in with Google</button></div>';
+    document.getElementById('in').onclick=()=>sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.href.split('#')[0]}});return;}
+  await load();
+}
+async function load(){
+  const a=await sb.from('subreddits').select('*').order('added_at');
+  const b=await sb.from('leads').select('*').order('created_utc',{ascending:false}).limit(300);
+  if(a.error||b.error){app.innerHTML='<div class="card">This account is not on the allowed list. <button id="o">Sign out</button></div>';
+    document.getElementById('o').onclick=async()=>{await sb.auth.signOut();location.reload()};return;}
+  subs=a.data;leads=b.data;render();
+}
+function render(){
+  const opt=(k,vals)=>`<select data-f="${k}"><option value="">${k}: all</option>${vals.map(v=>`<option ${f[k]===v?'selected':''}>${v}</option>`).join('')}</select>`;
+  const uniq=k=>[...new Set(leads.map(l=>l[k]).filter(Boolean))];
+  const shown=leads.filter(l=>(!f.service||l.service===f.service)&&(!f.region||l.region===f.region)&&(!f.status||l.status===f.status));
+  app.innerHTML=`
+  <div class="card"><b>Subreddits (${subs.length}/15)</b><div>${subs.map(s=>`<span class="chip">r/${esc(s.name)} <a href="#" data-del="${esc(s.name)}">✕</a></span>`).join('')||'<span class="mut">None yet</span>'}</div>
+  <div class="row" style="margin-top:8px"><input id="u" placeholder="https://www.reddit.com/r/smallbusiness/" style="flex:1;min-width:220px"><button class="p" id="add">Add</button><button id="out">Sign out</button></div><div id="msg" class="mut"></div></div>
+  <div class="row">${opt('service',uniq('service'))}${opt('region',uniq('region'))}${opt('status',['new','replied','won','ignored'])}<span class="mut">${shown.length} leads</span></div>
+  ${shown.map(l=>`<div class="card"><div class="row"><span class="chip">r/${esc(l.subreddit)}</span><span class="chip">${esc(l.service)}</span><span class="chip">${esc(l.region)}</span><span class="chip">intent ${l.intent_score}/10</span>
+  <select data-st="${l.post_id}" style="margin-left:auto">${['new','replied','won','ignored'].map(s=>`<option ${l.status===s?'selected':''}>${s}</option>`).join('')}</select></div>
+  <p><a href="${esc(l.url)}" target="_blank" rel="noopener"><b>${esc(l.title)}</b></a></p><div class="mut">${esc(l.reason)}</div></div>`).join('')||'<p class="mut">No leads yet. The poller runs every 15 minutes.</p>'}`;
+  document.getElementById('out').onclick=async()=>{await sb.auth.signOut();location.reload()};
+  document.getElementById('add').onclick=addSub;
+  app.querySelectorAll('[data-f]').forEach(e=>e.onchange=()=>{f[e.dataset.f]=e.value;render()});
+  app.querySelectorAll('[data-del]').forEach(e=>e.onclick=async ev=>{ev.preventDefault();await sb.from('subreddits').delete().eq('name',e.dataset.del);load()});
+  app.querySelectorAll('[data-st]').forEach(e=>e.onchange=async()=>{await sb.from('leads').update({status:e.value}).eq('post_id',e.dataset.st);load()});
+}
+async function addSub(){
+  const m=document.getElementById('u').value.match(/(?:r\/)([A-Za-z0-9_]{2,21})/);
+  const msg=document.getElementById('msg');
+  if(!m){msg.textContent='Could not find a subreddit name in that URL.';return;}
+  const {error}=await sb.from('subreddits').insert({name:m[1].toLowerCase()});
+  if(error){msg.textContent=error.message.includes('duplicate')?'Already added.':'Could not add (limit is 15).';return;}
+  load();
+}
+init();
+</script></body></html>
