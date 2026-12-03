@@ -26,3 +26,12 @@
 - [ ] Confirm job seekers, vendor advertisements, non-buyers, and buyer scores below the configured threshold are not saved.
 - [ ] Confirm `poll_runs.llm_calls` never exceeds the configured cap and `scoring_skipped` reports eligible posts left unscored.
 - [ ] Cause a malformed Claude response and an API error; confirm each is logged and skipped while later posts and subreddits continue.
+
+## M5: Filters and workflow
+
+- [ ] In mock mode, confirm the lead counts summary matches fixture statuses and updates after changing status; verify note/status edits remain during filtering and pagination (mock data resets on reload).
+- [ ] Combine service, region, status, minimum intent, and subreddit filters; confirm only matching leads remain and clearing filters restores the feed.
+- [ ] In the hosted app, change a lead through new, replied, won, and ignored; confirm each status is retained after reload.
+- [ ] In the hosted app, add and save notes to multiple leads; confirm each note remains attached to its own lead after reload.
+- [ ] With more than one page of leads, navigate forward and backward; confirm filters reset pagination to the first page.
+- [ ] In the hosted app, confirm status and note updates persist through RLS using an allowlisted account and are denied for a non-allowlisted account.

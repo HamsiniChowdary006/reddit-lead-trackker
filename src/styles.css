@@ -392,6 +392,80 @@ a {
   list-style: none;
 }
 
+.feed-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.summary-item {
+  display: grid;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px;
+  background: var(--surface-subtle);
+}
+
+.summary-label {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.summary-count {
+  font-size: 17px;
+}
+
+.feed-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 9px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+}
+
+.feed-filter,
+.lead-control {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.minimum-intent-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.select-input,
+.notes-input {
+  width: 100%;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.notes-input {
+  min-height: 64px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.select-input:focus,
+.notes-input:focus {
+  border-color: var(--accent-strong);
+  outline: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  outline-offset: 1px;
+}
+
 .subreddit-item {
   justify-content: space-between;
   gap: 8px;
@@ -470,6 +544,30 @@ a {
   background: var(--surface);
 }
 
+.lead-workflow {
+  display: grid;
+  grid-template-columns: minmax(130px, 0.6fr) minmax(0, 2fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 15px;
+  border-top: 1px solid var(--border);
+  padding-top: 13px;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.page-label {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
 .lead-meta {
   flex-wrap: wrap;
   gap: 6px;
@@ -530,6 +628,10 @@ a {
     grid-template-columns: 1fr;
   }
 
+  .feed-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .welcome-row {
     align-items: flex-start;
   }
@@ -587,5 +689,17 @@ a {
 
   .form-row {
     align-items: stretch;
+  }
+
+  .feed-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lead-workflow {
+    grid-template-columns: 1fr;
+  }
+
+  .lead-workflow > .button {
+    width: 100%;
   }
 }
