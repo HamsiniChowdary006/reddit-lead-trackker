@@ -1,37 +1,52 @@
 # LIVE TEST CHECKLIST
 
-## M2: Dashboard shell
+Run this ordered checklist only in a non-production Supabase project after `npm test` and `npm run build` pass. Use test accounts and disposable test records. Never paste secret values into this file, source code, browser developer tools, or logs.
 
-- [ ] Set `VITE_MOCK=false`, configure the Supabase URL and anon key, and enable Google OAuth with the correct callback and local/production redirect URLs.
-- [ ] Sign in with an allowlisted Google account; confirm the dashboard loads and sign-out returns to the login screen.
-- [ ] Sign in with a non-allowlisted Google account; confirm the access-denied message identifies the signed-in account and provides sign-out.
-- [ ] Add a subreddit using `r/name` and a Reddit URL with a trailing slash and query string; confirm the normalized subreddit is listed.
-- [ ] Confirm invalid input and duplicates show clear errors, delete removes a subreddit, and the 16th insert is rejected by the database.
-- [ ] Confirm the empty lead state, light/dark toggle, and narrow mobile layout render correctly.
+## 1. Preflight and secret boundary
 
-## M3: Reddit ingestion
+- [ ] Confirm `.env` remains ignored and `.env.example` contains names only; do not open any local `.env` file during this check.
+- [ ] With `VITE_MOCK=true`, start the app and confirm fake login, in-memory subreddits, and fixture leads work without real service configuration.
+- [ ] Build the frontend (`npm run build`) and inspect its output for server-only credential material. Confirm it contains no service-role key, Reddit client secret, Anthropic key, cron secret, or alert-webhook URL.
+- [ ] Configure only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for the hosted browser. Configure `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `ANTHROPIC_API_KEY`, `CRON_SECRET`, and optional `ALERT_WEBHOOK_URL` only as Supabase Edge Function secrets.
+- [ ] Before enabling polling, review Reddit's current Data API terms and verify the intended commercial use is permitted.
 
-- [ ] Set `REDDIT_CLIENT_ID`, `REDDIT_CLIENT_SECRET`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `CRON_SECRET` as Supabase Edge Function secrets; never expose them in the frontend.
-- [ ] Deploy the `poll` Edge Function and confirm requests without the matching `x-cron-secret` header are rejected.
-- [ ] Add at least one active subreddit, invoke the function, and confirm it requests the newest 50 posts using the Reddit app-only token and descriptive User-Agent.
-- [ ] Confirm only keyword-matched, non-spam posts are inserted and a second run does not insert duplicate `post_id` rows.
-- [ ] Confirm a private/forbidden or rate-limited subreddit is recorded in `poll_runs.errors` while other subreddits continue.
-- [ ] Confirm an empty subreddit response completes successfully and `poll_runs` records counts, status, timestamps, and errors.
+## 2. Schema, RLS, and allowlist
 
-## M4: Claude scoring
+- [ ] Apply `schema.sql`; confirm RLS is enabled on `allowed_users`, `subreddits`, `leads`, `poll_runs`, and `settings`.
+- [ ] Add one test Google email to `allowed_users` in the SQL Editor, normalized to lowercase.
+- [ ] Sign in as that allowlisted account; confirm the dashboard loads and sign-out returns to the login screen.
+- [ ] Sign in as a non-allowlisted Google account. Using direct Supabase REST/API calls with that account's session (not only the UI), verify it cannot select, insert, update, or delete rows in any application table and cannot invoke either polling-control RPC. Confirm the UI shows the denied screen and a sign-out button.
+- [ ] As an allowlisted account, verify direct API access can read team data, add/delete subreddits, and update only a lead's `status` or `notes`; attempts to alter any other lead field must fail.
 
-- [ ] Set `ANTHROPIC_API_KEY` as a Supabase Edge Function secret and confirm it is not present in the frontend bundle or logs.
-- [ ] Confirm `settings.intent_threshold` defaults to `5` and `settings.max_llm_calls_per_run` defaults to `40`; test a valid override for each.
-- [ ] Run ingestion with eligible buyer posts and confirm saved rows contain validated `buyer`, `service`, `region`, `intent_score`, and `reason` values.
-- [ ] Confirm job seekers, vendor advertisements, non-buyers, and buyer scores below the configured threshold are not saved.
-- [ ] Confirm `poll_runs.llm_calls` never exceeds the configured cap and `scoring_skipped` reports eligible posts left unscored.
-- [ ] Cause a malformed Claude response and an API error; confirm each is logged and skipped while later posts and subreddits continue.
+## 3. Subreddit management
 
-## M5: Filters and workflow
+- [ ] Add `r/name`, a full Reddit URL with a trailing slash, and a full Reddit URL with a query string. Confirm each saves the correct normalized subreddit name.
+- [ ] Confirm malformed names, non-Reddit URLs, duplicate names, and mixed-case direct API inserts are rejected.
+- [ ] Add 15 valid subreddits, then attempt a 16th through a direct database/API insert. Confirm the database rejects it, including under two concurrent insert attempts.
+- [ ] Delete a test subreddit and confirm it disappears after reload.
 
-- [ ] In mock mode, confirm the lead counts summary matches fixture statuses and updates after changing status; verify note/status edits remain during filtering and pagination (mock data resets on reload).
-- [ ] Combine service, region, status, minimum intent, and subreddit filters; confirm only matching leads remain and clearing filters restores the feed.
-- [ ] In the hosted app, change a lead through new, replied, won, and ignored; confirm each status is retained after reload.
-- [ ] In the hosted app, add and save notes to multiple leads; confirm each note remains attached to its own lead after reload.
-- [ ] With more than one page of leads, navigate forward and backward; confirm filters reset pagination to the first page.
-- [ ] In the hosted app, confirm status and note updates persist through RLS using an allowlisted account and are denied for a non-allowlisted account.
+## 4. Edge Function and ingestion
+
+- [ ] Deploy `poll` with JWT verification disabled only as documented, then call it without or with an incorrect `x-cron-secret`; confirm it returns 401 and creates no poll run.
+- [ ] Add three active test subreddits and invoke the function with the correct secret. Confirm it obtains an app-only token, requests at most 50 newest posts per subreddit from the official Reddit OAuth endpoint, and sends the descriptive User-Agent.
+- [ ] Confirm keyword prefiltering and spam exclusion occur before Claude scoring. Confirm already-stored `post_id` values are skipped before scoring, and a second run stores no duplicates or re-scores them.
+- [ ] Force one subreddit to be private/forbidden or rate-limited. Confirm the failure is recorded as a sanitized `poll_runs.errors` entry and remaining subreddits still complete.
+- [ ] Confirm an empty listing completes successfully with accurate run counts and timestamps.
+
+## 5. Claude scoring and lead workflow
+
+- [ ] Confirm `intent_threshold=5` and `max_llm_calls_per_run=40` defaults work; test valid overrides and verify the per-run call cap and `scoring_skipped` count.
+- [ ] Confirm saved leads contain only validated buyer scores at or above the threshold, with service, region, intent, reason, title, and Reddit link.
+- [ ] Confirm job seekers, vendors/advertisements, non-buyers, malformed Claude replies, API failures, and below-threshold scores are skipped. Failures must be sanitized and must not stop later posts or subreddits.
+- [ ] Change a lead through `new`, `replied`, `won`, and `ignored`, add distinct notes to multiple leads, reload, and confirm persistence.
+- [ ] Combine service, region, status, minimum-intent, and subreddit filters. Confirm only matching leads remain, clearing filters restores the feed, and any filter change returns pagination to page one.
+- [ ] Enter Reddit-sourced text containing HTML-like markup in a disposable lead and confirm it displays literally, never executes; confirm unsafe URL schemes do not become clickable links.
+
+## 6. Scheduling, retention, and alerts
+
+- [ ] Store the poll URL, public anon/publishable API key, and cron secret in Supabase Vault using the names in `docs/DEPLOY.md`; apply `supabase/cron.sql`.
+- [ ] Confirm the poll cron runs every 15 minutes and the cleanup cron runs daily at 02:15 UTC. Confirm only Vault supplies the cron secret/header.
+- [ ] Pause polling in the dashboard and confirm scheduled calls record a `paused` run without contacting Reddit or Claude; resume and confirm normal runs continue.
+- [ ] Insert disposable leads on both sides of the 90-day boundary, run the cleanup in the test project, and confirm only leads older than 90 days by `found_at` are removed.
+- [ ] With alerts disabled, confirm no webhook request occurs. If opting in, use a test HTTPS webhook and verify only newly inserted leads with intent 8 or higher trigger it; delivery failures must be sanitized and must not halt the run.
+- [ ] Review the dashboard's recent run log as an allowlisted account and confirm it shows counts and sanitized error summaries only.

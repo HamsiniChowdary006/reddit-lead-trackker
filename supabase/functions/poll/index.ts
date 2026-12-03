@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2.120.0";
+import { createAlertClient } from "./alert.js";
 import { createClaudeClient } from "./claude.js";
 import { createPollHandler } from "./handler.js";
 import { createRedditClient } from "./reddit.js";
@@ -22,8 +23,25 @@ const reddit = createRedditClient({
 const claude = createClaudeClient({
   apiKey: requiredEnv("ANTHROPIC_API_KEY"),
 });
+const alertWebhookUrl = Deno.env.get("ALERT_WEBHOOK_URL");
+const alert = alertWebhookUrl
+  ? createAlertClient({ webhookUrl: alertWebhookUrl })
+  : null;
 
 const db = {
+  async getPollingEnabled() {
+    const { data, error } = await supabase
+      .from("settings")
+      .select("value")
+      .eq("key", "polling_enabled")
+      .maybeSingle();
+    if (error) throw error;
+    if (typeof data?.value !== "boolean") {
+      throw new Error("Polling setting is missing or invalid.");
+    }
+    return data.value;
+  },
+
   async getActiveSubreddits() {
     const { data, error } = await supabase
       .from("subreddits")
@@ -38,7 +56,7 @@ const db = {
     const { data, error } = await supabase
       .from("settings")
       .select("key, value")
-      .in("key", ["intent_threshold", "max_llm_calls_per_run"]);
+      .in("key", ["intent_threshold", "max_llm_calls_per_run", "alerts_enabled"]);
     if (error) throw error;
     return Object.fromEntries((data ?? []).map(({ key, value }) => [key, value]));
   },
@@ -60,7 +78,7 @@ const db = {
       .upsert(leads, { onConflict: "post_id", ignoreDuplicates: true })
       .select("post_id");
     if (error) throw error;
-    return data?.length ?? 0;
+    return (data ?? []).map(({ post_id }) => post_id);
   },
 
   async createPollRun(run: Record<string, unknown>) {
@@ -90,6 +108,7 @@ Deno.serve(
     reddit,
     claude,
     db,
+    alert,
     cronSecret: requiredEnv("CRON_SECRET"),
   }),
 );

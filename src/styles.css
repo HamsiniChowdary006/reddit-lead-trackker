@@ -319,6 +319,11 @@ a {
   min-width: 0;
 }
 
+.feed-column {
+  display: grid;
+  gap: 20px;
+}
+
 .panel {
   padding: 22px;
 }
@@ -566,6 +571,77 @@ a {
   color: var(--muted);
   font-size: 12px;
   text-align: center;
+}
+
+.poll-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.poll-state {
+  flex: 1 1 240px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.poll-state-enabled {
+  color: var(--success);
+}
+
+.poll-state-paused {
+  color: var(--muted);
+}
+
+.run-log-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.run-log-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.run-log-table th,
+.run-log-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 9px 10px;
+  vertical-align: top;
+}
+
+.run-log-table th {
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.run-log-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.run-errors summary {
+  cursor: pointer;
+  color: var(--danger);
+}
+
+.run-errors ul {
+  min-width: 140px;
+  margin: 6px 0 0;
+  padding-left: 16px;
+  color: var(--muted);
+}
+
+.run-errors li + li {
+  margin-top: 4px;
 }
 
 .lead-meta {

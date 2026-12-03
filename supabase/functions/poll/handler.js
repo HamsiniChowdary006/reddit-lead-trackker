@@ -69,8 +69,21 @@ function errorRecord(subreddit, stage, error) {
     subreddit,
     stage,
     status: Number.isInteger(error?.status) ? error.status : null,
-    message: error instanceof Error ? error.message : "Unexpected poll error.",
+    // Never retain arbitrary provider, database, or network error text. Those
+    // messages can include request URLs or credentials supplied by a provider.
+    message: safeErrorMessage(stage, error),
   };
+}
+
+function safeErrorMessage(stage, error) {
+  const status = Number.isInteger(error?.status) ? `HTTP ${error.status}` : null;
+  if (stage === "fetch") return status ? `Reddit fetch failed (${status}).` : "Reddit fetch failed.";
+  if (stage === "score") return status ? `Claude scoring failed (${status}).` : "Claude scoring failed.";
+  if (stage === "alert") return status ? `Alert delivery failed (${status}).` : "Alert delivery failed.";
+  if (stage === "dedupe" || stage === "insert") return "Database operation failed.";
+  if (stage === "prefilter") return "Post prefiltering failed.";
+  if (stage === "run_log") return "Poll-run logging failed.";
+  return "Poll run failed.";
 }
 
 function scoreErrorRecord(subreddit, postId, error) {
@@ -96,9 +109,14 @@ function parseScoringSettings(settings) {
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     throw new Error("Scoring settings must be an object.");
   }
+  const alertsEnabled = settings.alerts_enabled ?? false;
+  if (typeof alertsEnabled !== "boolean") {
+    throw new Error("Setting alerts_enabled must be a boolean.");
+  }
   return {
     intentThreshold: readSetting(settings, "intent_threshold", 5, 0, 10),
     maxLlmCalls: readSetting(settings, "max_llm_calls_per_run", 40, 0, 1000),
+    alertsEnabled,
   };
 }
 
@@ -110,13 +128,20 @@ export function createPollHandler({
   reddit,
   claude,
   db,
+  alert = null,
   cronSecret,
   logger = console,
   clock = () => new Date(),
 }) {
-  if (!reddit || !claude || !db || typeof cronSecret !== "string") {
+  if (
+    !reddit ||
+    !claude ||
+    !db ||
+    typeof db.getPollingEnabled !== "function" ||
+    typeof cronSecret !== "string"
+  ) {
     throw new Error(
-      "Poll handler requires Reddit, Claude, database, and cron-secret dependencies.",
+      "Poll handler requires Reddit, Claude, polling-status database, and cron-secret dependencies.",
     );
   }
 
@@ -157,6 +182,19 @@ export function createPollHandler({
     }
 
     try {
+      const pollingEnabled = await db.getPollingEnabled();
+      if (typeof pollingEnabled !== "boolean") {
+        throw new Error("Polling setting must be a boolean.");
+      }
+      if (!pollingEnabled) {
+        summary.status = "paused";
+        await db.completePollRun(runId, {
+          ...summary,
+          completed_at: timestamp(clock),
+        });
+        return response({ run_id: runId, ...summary }, 200);
+      }
+
       const subreddits = await db.getActiveSubreddits();
       const scoringSettings = parseScoringSettings(await db.getScoringSettings());
       if (subreddits.length > 0) {
@@ -217,8 +255,33 @@ export function createPollHandler({
 
             if (scoredLeads.length > 0) {
               stage = "insert";
-              const insertedCount = await db.insertLeads(scoredLeads);
-              summary.leads_added += insertedCount;
+              const insertedPostIds = await db.insertLeads(scoredLeads);
+              if (!Array.isArray(insertedPostIds)) {
+                throw new Error("Database insert must return inserted post IDs.");
+              }
+              summary.leads_added += insertedPostIds.length;
+
+              if (scoringSettings.alertsEnabled) {
+                const insertedIds = new Set(insertedPostIds);
+                for (const lead of scoredLeads) {
+                  if (lead.intent_score < 8 || !insertedIds.has(lead.post_id)) {
+                    continue;
+                  }
+                  try {
+                    if (!alert || typeof alert.sendLead !== "function") {
+                      throw new Error("High-intent alerts are enabled but no alert client is configured.");
+                    }
+                    await alert.sendLead(lead);
+                  } catch (error) {
+                    const entry = {
+                      ...errorRecord(name, "alert", error),
+                      post_id: lead.post_id,
+                    };
+                    summary.errors.push(entry);
+                    logger.error(`High-intent alert failed for ${lead.post_id}.`, entry);
+                  }
+                }
+              }
             }
           } catch (error) {
             const entry = errorRecord(name, stage, error);

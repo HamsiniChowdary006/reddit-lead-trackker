@@ -5,7 +5,7 @@ create table if not exists public.allowed_users (
 );
 
 create table if not exists public.subreddits (
-  name text primary key,
+  name text primary key check (name = lower(name) and name ~ '^[a-z0-9_]{2,21}$'),
   active boolean not null default true,
   added_at timestamptz not null default now()
 );
@@ -47,7 +47,8 @@ create table if not exists public.leads (
   region text,
   intent_score integer,
   reason text,
-  status text not null default 'new',
+  status text not null default 'new'
+    check (status in ('new', 'replied', 'won', 'ignored')),
   notes text,
   found_at timestamptz not null default now()
 );
@@ -57,7 +58,7 @@ create table if not exists public.poll_runs (
   started_at timestamptz not null default now(),
   completed_at timestamptz,
   status text not null default 'running'
-    check (status in ('running', 'completed', 'completed_with_errors', 'failed')),
+    check (status in ('running', 'completed', 'completed_with_errors', 'failed', 'paused')),
   subs_checked integer not null default 0,
   posts_seen integer not null default 0,
   leads_added integer not null default 0,
@@ -70,6 +71,24 @@ alter table public.poll_runs
   add column if not exists llm_calls integer not null default 0;
 alter table public.poll_runs
   add column if not exists scoring_skipped integer not null default 0;
+alter table public.poll_runs
+  drop constraint if exists poll_runs_status_check;
+alter table public.poll_runs
+  add constraint poll_runs_status_check
+  check (status in ('running', 'completed', 'completed_with_errors', 'failed', 'paused'));
+create index if not exists poll_runs_started_at_idx
+  on public.poll_runs (started_at desc);
+
+alter table public.subreddits
+  drop constraint if exists subreddits_name_check;
+alter table public.subreddits
+  add constraint subreddits_name_check
+  check (name = lower(name) and name ~ '^[a-z0-9_]{2,21}$');
+alter table public.leads
+  drop constraint if exists leads_status_check;
+alter table public.leads
+  add constraint leads_status_check
+  check (status in ('new', 'replied', 'won', 'ignored'));
 
 create table if not exists public.settings (
   key text primary key,
@@ -80,7 +99,9 @@ create table if not exists public.settings (
 insert into public.settings (key, value)
 values
   ('intent_threshold', '5'::jsonb),
-  ('max_llm_calls_per_run', '40'::jsonb)
+  ('max_llm_calls_per_run', '40'::jsonb),
+  ('polling_enabled', 'true'::jsonb),
+  ('alerts_enabled', 'false'::jsonb)
 on conflict (key) do nothing;
 
 alter table public.allowed_users enable row level security;
@@ -94,7 +115,8 @@ revoke all on table public.allowed_users, public.subreddits, public.leads,
   public.poll_runs, public.settings
   from anon, authenticated;
 grant select, insert, delete on table public.subreddits to authenticated;
-grant select, update on table public.leads to authenticated;
+grant select, update (status, notes) on table public.leads to authenticated;
+grant select on table public.poll_runs to authenticated;
 grant all on table public.subreddits, public.leads, public.poll_runs, public.settings
   to service_role;
 
@@ -103,6 +125,7 @@ drop policy if exists "team add subs" on public.subreddits;
 drop policy if exists "team delete subs" on public.subreddits;
 drop policy if exists "team read leads" on public.leads;
 drop policy if exists "team update leads" on public.leads;
+drop policy if exists "team read poll runs" on public.poll_runs;
 drop policy if exists "team read subreddits" on public.subreddits;
 drop policy if exists "team add subreddits" on public.subreddits;
 drop policy if exists "team delete subreddits" on public.subreddits;
@@ -123,6 +146,61 @@ $function$;
 
 revoke all on function public.is_member() from public;
 grant execute on function public.is_member() to authenticated;
+
+create or replace function public.get_polling_enabled()
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  enabled_value text;
+begin
+  if not public.is_member() then
+    raise exception 'Account is not on the allowed list.'
+      using errcode = '42501';
+  end if;
+  select value #>> '{}' into enabled_value
+  from public.settings
+  where key = 'polling_enabled';
+  if enabled_value is null then
+    raise exception 'Polling setting is missing or invalid.';
+  end if;
+  return enabled_value::boolean;
+end;
+$function$;
+
+create or replace function public.set_polling_enabled(p_enabled boolean)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if not public.is_member() then
+    raise exception 'Account is not on the allowed list.'
+      using errcode = '42501';
+  end if;
+  if p_enabled is null then
+    raise exception 'Polling setting must be a boolean.';
+  end if;
+  insert into public.settings (key, value, updated_at)
+  values ('polling_enabled', pg_catalog.to_jsonb(p_enabled), pg_catalog.now())
+  on conflict (key) do update
+    set value = excluded.value, updated_at = excluded.updated_at;
+  return p_enabled;
+end;
+$function$;
+
+revoke all on function public.get_polling_enabled() from public;
+revoke all on function public.set_polling_enabled(boolean) from public;
+grant execute on function public.get_polling_enabled() to authenticated;
+grant execute on function public.set_polling_enabled(boolean) to authenticated;
+
+create policy "team read poll runs"
+  on public.poll_runs for select to authenticated
+  using ((select public.is_member()));
 
 create policy "team read subreddits"
   on public.subreddits for select to authenticated

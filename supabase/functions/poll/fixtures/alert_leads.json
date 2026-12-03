@@ -1,0 +1,26 @@
+{
+  "data": {
+    "children": [
+      {
+        "data": {
+          "id": "alert-high",
+          "title": "Need high intent automation help",
+          "selftext": "Manual follow-up takes too much time.",
+          "author": "fixture_user",
+          "permalink": "/r/smallbusiness/comments/alert-high/automation/",
+          "created_utc": 1700000300
+        }
+      },
+      {
+        "data": {
+          "id": "alert-also-high",
+          "title": "Need another workflow with automation",
+          "selftext": "Looking for automation to qualify leads.",
+          "author": "fixture_user",
+          "permalink": "/r/smallbusiness/comments/alert-also-high/workflow/",
+          "created_utc": 1700000301
+        }
+      }
+    ]
+  }
+}

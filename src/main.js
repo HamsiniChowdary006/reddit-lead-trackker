@@ -101,6 +101,45 @@ const mockFixtures = [
   },
 ];
 
+const mockPollRunFixtures = [
+  {
+    id: 104,
+    started_at: "2026-12-03T15:00:00.000Z",
+    completed_at: "2026-12-03T15:00:19.000Z",
+    status: "completed",
+    subs_checked: 4,
+    posts_seen: 31,
+    leads_added: 2,
+    llm_calls: 5,
+    scoring_skipped: 0,
+    errors: [],
+  },
+  {
+    id: 103,
+    started_at: "2026-12-03T14:45:00.000Z",
+    completed_at: "2026-12-03T14:45:08.000Z",
+    status: "completed_with_errors",
+    subs_checked: 4,
+    posts_seen: 16,
+    leads_added: 1,
+    llm_calls: 3,
+    scoring_skipped: 0,
+    errors: [{ subreddit: "automation", stage: "fetch", status: 429 }],
+  },
+  {
+    id: 102,
+    started_at: "2026-12-03T14:30:00.000Z",
+    completed_at: "2026-12-03T14:30:00.000Z",
+    status: "paused",
+    subs_checked: 0,
+    posts_seen: 0,
+    leads_added: 0,
+    llm_calls: 0,
+    scoring_skipped: 0,
+    errors: [],
+  },
+];
+
 const SERVICES = [
   ["sales_retention", "Sales retention"],
   ["voice_calling", "Voice calling"],
@@ -140,6 +179,11 @@ const state = {
   },
   minIntentDraft: "",
   feedPage: 1,
+  pollingEnabled: true,
+  pollRuns: [],
+  operationsNotice: "",
+  operationsNoticeType: "info",
+  operationsBusy: false,
   theme: window.matchMedia("(prefers-color-scheme: dark)").matches
     ? "dark"
     : "light",
@@ -235,6 +279,8 @@ function renderLogin() {
         state.allowed = true;
         state.subreddits = mockSubreddits;
         state.leads = mockFixtures;
+        state.pollingEnabled = true;
+        state.pollRuns = mockPollRunFixtures;
         state.pageError = "";
         renderDashboard();
       }),
@@ -623,6 +669,107 @@ function renderLeadPanel() {
   return section;
 }
 
+function formatRunTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Unknown" : date.toLocaleString();
+}
+
+function renderPollRun(run) {
+  const row = element("tr");
+  const errors = Array.isArray(run.errors) ? run.errors : [];
+  for (const value of [
+    formatRunTime(run.started_at),
+    run.status || "unknown",
+    `${run.subs_checked ?? 0} / ${run.posts_seen ?? 0}`,
+    run.leads_added ?? 0,
+    run.llm_calls ?? 0,
+    run.scoring_skipped ?? 0,
+  ]) {
+    row.append(element("td", "", value));
+  }
+
+  const errorCell = element("td");
+  if (errors.length === 0) {
+    errorCell.textContent = "0";
+  } else {
+    const details = element("details", "run-errors");
+    details.append(element("summary", "", String(errors.length)));
+    const list = element("ul");
+    for (const error of errors) {
+      const label = [
+        error?.stage || "operation",
+        error?.subreddit ? `r/${error.subreddit}` : "",
+        error?.status ? `HTTP ${error.status}` : "",
+      ].filter(Boolean).join(" · ");
+      list.append(element("li", "", label));
+    }
+    details.append(list);
+    errorCell.append(details);
+  }
+  row.append(errorCell);
+  return row;
+}
+
+function renderOperationsPanel() {
+  const panel = element("section", "panel operations-panel");
+  const heading = element("div", "section-heading");
+  heading.append(
+    element("div", "", "OPERATIONS"),
+    element("h2", "", "Polling and recent runs"),
+  );
+  panel.append(heading);
+
+  const control = element("div", "poll-control");
+  const status = element(
+    "p",
+    state.pollingEnabled ? "poll-state poll-state-enabled" : "poll-state poll-state-paused",
+    state.pollingEnabled
+      ? "Polling is enabled. The scheduled job checks every 15 minutes."
+      : "Polling is paused. Scheduled invocations are logged without fetching posts.",
+  );
+  const toggle = makeButton(
+    state.pollingEnabled ? "Pause polling" : "Resume polling",
+    state.pollingEnabled ? "button button-secondary" : "button button-primary",
+    () => void setPollingEnabled(!state.pollingEnabled),
+  );
+  toggle.disabled = state.operationsBusy;
+  toggle.setAttribute("aria-pressed", String(state.pollingEnabled));
+  const refresh = makeButton(
+    "Refresh runs",
+    "button button-quiet",
+    () => void refreshOperations(),
+  );
+  refresh.disabled = state.operationsBusy || mockMode;
+  control.append(status, toggle, refresh);
+  panel.append(control);
+
+  if (state.operationsNotice) {
+    panel.append(makeNotice(state.operationsNotice, state.operationsNoticeType));
+  }
+
+  if (state.pollRuns.length === 0) {
+    panel.append(element("p", "empty-inline", "No poll runs have been recorded."));
+    return panel;
+  }
+
+  const tableWrap = element("div", "run-log-table-wrap");
+  const table = element("table", "run-log-table");
+  const header = element("thead");
+  const headerRow = element("tr");
+  for (const label of ["Started", "Status", "Subs / posts", "Leads", "LLM calls", "Skipped", "Errors"]) {
+    const cell = element("th", "", label);
+    cell.scope = "col";
+    headerRow.append(cell);
+  }
+  header.append(headerRow);
+  const body = element("tbody");
+  for (const run of state.pollRuns) body.append(renderPollRun(run));
+  table.append(header, body);
+  tableWrap.append(table);
+  panel.append(tableWrap);
+  return panel;
+}
+
 function renderDashboard() {
   state.allowed = true;
   app.replaceChildren();
@@ -644,12 +791,74 @@ function renderDashboard() {
   const manageColumn = element("div", "manage-column");
   manageColumn.append(renderSubredditPanel());
   const feedColumn = element("div", "feed-column");
-  feedColumn.append(renderLeadPanel());
+  feedColumn.append(renderLeadPanel(), renderOperationsPanel());
   grid.append(manageColumn, feedColumn);
 
   main.append(welcome, grid);
   shell.append(main);
   app.append(shell);
+}
+
+async function setPollingEnabled(enabled) {
+  state.operationsBusy = true;
+  state.operationsNotice = "";
+  try {
+    if (!mockMode) {
+      const { data, error } = await supabase.rpc("set_polling_enabled", {
+        p_enabled: enabled,
+      });
+      if (error) throw error;
+      if (data !== enabled) {
+        throw new Error("The polling setting did not return the requested state.");
+      }
+    }
+    state.pollingEnabled = enabled;
+    state.operationsNotice = enabled ? "Polling resumed." : "Polling paused.";
+    state.operationsNoticeType = "success";
+  } catch (error) {
+    state.operationsNotice = error?.message || "Could not update the polling setting.";
+    state.operationsNoticeType = "error";
+  } finally {
+    state.operationsBusy = false;
+    renderDashboard();
+  }
+}
+
+async function refreshOperations() {
+  state.operationsBusy = true;
+  state.operationsNotice = "";
+  try {
+    if (!mockMode) {
+      await Promise.all([loadPollRuns(), loadPollingState()]);
+    }
+    state.operationsNotice = "Poll run history refreshed.";
+    state.operationsNoticeType = "success";
+  } catch (error) {
+    state.operationsNotice = error?.message || "Could not refresh poll runs.";
+    state.operationsNoticeType = "error";
+  } finally {
+    state.operationsBusy = false;
+    renderDashboard();
+  }
+}
+
+async function loadPollRuns() {
+  const { data, error } = await supabase
+    .from("poll_runs")
+    .select("id, started_at, completed_at, status, subs_checked, posts_seen, leads_added, llm_calls, scoring_skipped, errors")
+    .order("started_at", { ascending: false })
+    .limit(20);
+  if (error) throw error;
+  state.pollRuns = data ?? [];
+}
+
+async function loadPollingState() {
+  const { data, error } = await supabase.rpc("get_polling_enabled");
+  if (error) throw error;
+  if (typeof data !== "boolean") {
+    throw new Error("The polling setting returned an invalid value.");
+  }
+  state.pollingEnabled = data;
 }
 
 async function updateLead(postId, changes, trigger) {
@@ -804,15 +1013,28 @@ async function loadAuthenticatedDashboard(session) {
       return;
     }
 
-    const [subredditsResult, leads] = await Promise.all([
+    const [subredditsResult, leads, pollingResult, pollRunsResult] = await Promise.all([
       supabase.from("subreddits").select("name, active, added_at").order("added_at"),
       loadAllLeads(),
+      supabase.rpc("get_polling_enabled"),
+      supabase
+        .from("poll_runs")
+        .select("id, started_at, completed_at, status, subs_checked, posts_seen, leads_added, llm_calls, scoring_skipped, errors")
+        .order("started_at", { ascending: false })
+        .limit(20),
     ]);
     if (subredditsResult.error) throw subredditsResult.error;
+    if (pollingResult.error) throw pollingResult.error;
+    if (typeof pollingResult.data !== "boolean") {
+      throw new Error("The polling setting returned an invalid value.");
+    }
+    if (pollRunsResult.error) throw pollRunsResult.error;
 
     state.allowed = true;
     state.subreddits = subredditsResult.data ?? [];
     state.leads = leads;
+    state.pollingEnabled = pollingResult.data;
+    state.pollRuns = pollRunsResult.data ?? [];
     renderDashboard();
   } catch (error) {
     state.pageError = error?.message || "Could not load the dashboard.";

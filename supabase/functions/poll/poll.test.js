@@ -32,12 +32,18 @@ function request() {
   });
 }
 
-function makeDb({ subreddits = [], seenIds = [], settings = {} } = {}) {
+function makeDb({
+  subreddits = [],
+  seenIds = [],
+  settings = {},
+  pollingEnabled = true,
+} = {}) {
   const state = {
     run: null,
     completed: null,
     inserted: [],
     events: [],
+    pollingEnabled,
   };
   return {
     state,
@@ -49,6 +55,10 @@ function makeDb({ subreddits = [], seenIds = [], settings = {} } = {}) {
     async getActiveSubreddits() {
       state.events.push("get-subreddits");
       return subreddits;
+    },
+    async getPollingEnabled() {
+      state.events.push("get-polling-enabled");
+      return state.pollingEnabled;
     },
     async getScoringSettings() {
       state.events.push("get-scoring-settings");
@@ -62,7 +72,7 @@ function makeDb({ subreddits = [], seenIds = [], settings = {} } = {}) {
     async insertLeads(rows) {
       state.events.push("insert");
       state.inserted.push(...rows);
-      return rows.length;
+      return rows.map(({ post_id }) => post_id);
     },
     async completePollRun(id, result) {
       state.events.push("complete-run");
@@ -541,4 +551,172 @@ test("rejects unauthorized and non-POST requests without creating a run", async 
   assert.equal(unauthorized.status, 401);
   assert.equal(wrongMethod.status, 405);
   assert.equal(db.state.run, null);
+});
+
+test("records paused poll runs without requesting Reddit or Claude", async () => {
+  const db = makeDb({ pollingEnabled: false });
+  let redditCalls = 0;
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        redditCalls += 1;
+        throw new Error("Reddit must not be called while polling is paused.");
+      },
+    },
+    claude: makeClaude(),
+    db,
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.status, "paused");
+  assert.equal(result.subs_checked, 0);
+  assert.equal(redditCalls, 0);
+  assert.equal(db.state.completed.status, "paused");
+  assert.ok(db.state.events.includes("complete-run"));
+  assert.ok(!db.state.events.includes("get-subreddits"));
+});
+
+test("alerts only newly inserted leads with intent scores of at least eight", async () => {
+  const listingFixture = await fixture("alert_leads.json");
+  const db = makeDb({
+    subreddits: [{ name: "smallbusiness" }],
+    settings: { alerts_enabled: true },
+  });
+  const alerted = [];
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return listingFixture.data.children.map(({ data }) => data);
+      },
+    },
+    claude: {
+      async scorePost({ title }) {
+        return {
+          buyer: true,
+          service: "custom_automation",
+          region: "US",
+          intent: title.includes("high intent") ? 8 : 7,
+          reason: "The business needs help with an automation workflow.",
+        };
+      },
+    },
+    db,
+    alert: {
+      async sendLead(lead) {
+        alerted.push(lead.post_id);
+      },
+    },
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.leads_added, 2);
+  assert.deepEqual(alerted, ["alert-high"]);
+});
+
+test("keeps alerts disabled when the setting is absent", async () => {
+  const listingFixture = await fixture("alert_leads.json");
+  const db = makeDb({ subreddits: [{ name: "smallbusiness" }] });
+  let alertCalls = 0;
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return listingFixture.data.children.map(({ data }) => data);
+      },
+    },
+    claude: {
+      async scorePost() {
+        return {
+          buyer: true,
+          service: "custom_automation",
+          region: "US",
+          intent: 9,
+          reason: "The business needs help with an automation workflow.",
+        };
+      },
+    },
+    db,
+    alert: {
+      async sendLead() {
+        alertCalls += 1;
+      },
+    },
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(result.status, "completed");
+  assert.equal(alertCalls, 0);
+});
+
+test("logs alert delivery failures and continues sending later high-intent alerts", async () => {
+  const listingFixture = await fixture("alert_leads.json");
+  const db = makeDb({
+    subreddits: [{ name: "smallbusiness" }],
+    settings: { alerts_enabled: true },
+  });
+  const attempted = [];
+  const handler = createPollHandler({
+    reddit: {
+      async getAppOnlyToken() {
+        return "fixture-app-token";
+      },
+      async fetchNewestPosts() {
+        return listingFixture.data.children.map(({ data }) => data);
+      },
+    },
+    claude: {
+      async scorePost() {
+        return {
+          buyer: true,
+          service: "custom_automation",
+          region: "US",
+          intent: 9,
+          reason: "The business needs help with an automation workflow.",
+        };
+      },
+    },
+    db,
+    alert: {
+      async sendLead(lead) {
+        attempted.push(lead.post_id);
+        if (lead.post_id === "alert-high") {
+          const error = new Error("Alert request failed with HTTP 503.");
+          error.status = 503;
+          throw error;
+        }
+      },
+    },
+    cronSecret: "fixture-cron-secret",
+    logger: silentLogger(),
+  });
+
+  const response = await handler(request());
+  const result = await response.json();
+
+  assert.equal(result.status, "completed_with_errors");
+  assert.deepEqual(attempted, ["alert-high", "alert-also-high"]);
+  assert.equal(result.errors[0].stage, "alert");
+  assert.equal(result.errors[0].post_id, "alert-high");
+  assert.equal(result.errors[0].status, 503);
+  assert.equal(result.leads_added, 2);
 });
